@@ -46,7 +46,7 @@ test('Pindrop shares current fixes among enrolled Jera accounts', async t => {
   }
   const server = await start(dir);
   t.after(() => server.stop());
-  const token = execFileSync(cli, ['token', '--service', 'atproto-auth'], {
+  const token = execFileSync(cli, ['token', '--service', 'pindrop-admin'], {
     cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
   const operator = new JeraClient(server.url, token);
@@ -60,6 +60,8 @@ test('Pindrop shares current fixes among enrolled Jera accounts', async t => {
   await denied(outsider.client.query(roster), 'NOT_IN_ROOM');
   await operator.mutate(enroll, { account: alice.principal, label: '@alice.test' });
   await operator.mutate(enroll, { account: reader.principal, label: '@reader.test' });
+  assert.deepEqual(rows(await alice.client.query('pindrop.pindropIdentity')), { account: alice.principal, label: '@alice.test' });
+  await denied(outsider.client.query('pindrop.pindropIdentity'), 'NOT_IN_ROOM');
   await denied(alice.client.mutate(enroll, { account: outsider.principal, label: 'outsider' }), 'FORBIDDEN');
   await alice.client.mutate(report, fix);
   const devices = rows(await reader.client.query(roster));
@@ -67,6 +69,9 @@ test('Pindrop shares current fixes among enrolled Jera accounts', async t => {
   assert.deepEqual(devices[0], { owner: alice.principal, label: '@alice.test', ...fix });
   await denied(outsider.client.query(roster), 'NOT_IN_ROOM');
   await denied(outsider.client.mutate(report, fix), 'NOT_IN_ROOM');
+  await operator.mutate('pindrop.pindropRemove', { account: alice.principal });
+  await denied(alice.client.query(roster), 'NOT_IN_ROOM');
+  assert.deepEqual(rows(await reader.client.query(roster)), []);
 });
 
 test('real Snapback: capture, organize, query, isolate, replay and recover', { timeout: 120_000 }, async t => {

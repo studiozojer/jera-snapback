@@ -4,10 +4,10 @@ table pindropMembers:
   label: text 1..128
   unique account
   immutable account
-  read <- .account = viewer or viewer = 'service:atproto-auth'
-  insert <- viewer = 'service:atproto-auth'
-  update <- viewer = 'service:atproto-auth'
-  delete <- viewer = 'service:atproto-auth'
+  read <- .account = viewer or viewer = 'service:pindrop-admin'
+  insert <- viewer = 'service:pindrop-admin'
+  update <- viewer = 'service:pindrop-admin'
+  delete <- viewer = 'service:pindrop-admin'
   online only
 
 table pindropPositions:
@@ -26,8 +26,16 @@ table pindropPositions:
   ephemeral 20s
 
 mutation pindropEnroll(account: principal, label: text 1..128):
-  require viewer = 'service:atproto-auth' else FORBIDDEN
+  require viewer = 'service:pindrop-admin' else FORBIDDEN
   upsert pindropMembers[account = account] { label }
+
+mutation pindropRemove(account: principal):
+  require viewer = 'service:pindrop-admin' else FORBIDDEN
+  delete pindropMembers[account = account]
+
+query pindropIdentity():
+  member = pindropMembers[account = viewer] ! else NOT_IN_ROOM
+  return member { account, label }
 
 query pindropDevices():
   require exists pindropMembers[account = viewer] else NOT_IN_ROOM
