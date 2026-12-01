@@ -39,9 +39,9 @@ query pindropIdentity():
 
 query pindropDevices():
   require exists pindropMembers[account = viewer] else NOT_IN_ROOM
-  return pindropPositions first 24 by .id { owner, label, latitudeE6, longitudeE6, origin }
+  return pindropPositions[origin = 'device'] first 24 by .id { owner, label, latitudeE6, longitudeE6, origin }
 
-mutation pindropReport(latitudeE6: int -90000000..90000000, longitudeE6: int -180000000..180000000, origin: enum('device', 'preview')):
+mutation pindropReport(latitudeE6: int -90000000..90000000, longitudeE6: int -180000000..180000000, origin: enum('device')):
   member = pindropMembers[account = viewer] ! else NOT_IN_ROOM
   upsert pindropPositions[owner = viewer] { label: member.label, latitudeE6, longitudeE6, origin }
 

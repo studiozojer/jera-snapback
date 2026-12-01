@@ -39,13 +39,16 @@ const rows = response => response.data;
 
 test('Pindrop shares current fixes among enrolled Jera accounts', async t => {
   const dir = await mkdtemp(resolve(tmpdir(), 'jera-pindrop-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  let server;
+  t.after(async () => {
+    if (server) await server.stop();
+    await rm(dir, { recursive: true, force: true });
+  });
   await mkdir(resolve(dir, 'snapback'));
   for (const name of ['schema.q', 'pindrop.q']) {
     await copyFile(resolve(root, 'snapback', name), resolve(dir, 'snapback', name));
   }
-  const server = await start(dir);
-  t.after(() => server.stop());
+  server = await start(dir);
   const token = execFileSync(cli, ['token', '--service', 'pindrop-admin'], {
     cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
@@ -63,6 +66,8 @@ test('Pindrop shares current fixes among enrolled Jera accounts', async t => {
   assert.deepEqual(rows(await alice.client.query('pindrop.pindropIdentity')), { account: alice.principal, label: '@alice.test' });
   await denied(outsider.client.query('pindrop.pindropIdentity'), 'NOT_IN_ROOM');
   await denied(alice.client.mutate(enroll, { account: outsider.principal, label: 'outsider' }), 'FORBIDDEN');
+  await assert.rejects(alice.client.mutate(report, { ...fix, origin: 'preview' }));
+  assert.deepEqual(rows(await reader.client.query(roster)), []);
   await alice.client.mutate(report, fix);
   const devices = rows(await reader.client.query(roster));
   assert.equal(devices.length, 1);
