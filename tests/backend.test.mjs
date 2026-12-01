@@ -37,6 +37,38 @@ async function account(origin, label, dir) {
 async function denied(promise, code) { await assert.rejects(promise.then(result => { throw Object.assign(new Error(JSON.stringify(result)), { code: 'UNEXPECTED_SUCCESS' }); }), error => { assert.equal(error.code, code, error.message); return true; }); }
 const rows = response => response.data;
 
+test('Pindrop shares current fixes among enrolled Jera accounts', async t => {
+  const dir = await mkdtemp(resolve(tmpdir(), 'jera-pindrop-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(resolve(dir, 'snapback'));
+  for (const name of ['schema.q', 'pindrop.q']) {
+    await copyFile(resolve(root, 'snapback', name), resolve(dir, 'snapback', name));
+  }
+  const server = await start(dir);
+  t.after(() => server.stop());
+  const token = execFileSync(cli, ['token', '--service', 'atproto-auth'], {
+    cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+  const operator = new JeraClient(server.url, token);
+  const alice = await account(server.url, 'alice', dir);
+  const reader = await account(server.url, 'reader', dir);
+  const outsider = await account(server.url, 'outsider', dir);
+  const enroll = 'pindrop.pindropEnroll';
+  const roster = 'pindrop.pindropDevices';
+  const report = 'pindrop.pindropReport';
+  const fix = { latitudeE6: 37795500, longitudeE6: -122393700, origin: 'device' };
+  await denied(outsider.client.query(roster), 'NOT_IN_ROOM');
+  await operator.mutate(enroll, { account: alice.principal, label: '@alice.test' });
+  await operator.mutate(enroll, { account: reader.principal, label: '@reader.test' });
+  await denied(alice.client.mutate(enroll, { account: outsider.principal, label: 'outsider' }), 'FORBIDDEN');
+  await alice.client.mutate(report, fix);
+  const devices = rows(await reader.client.query(roster));
+  assert.equal(devices.length, 1);
+  assert.deepEqual(devices[0], { owner: alice.principal, label: '@alice.test', ...fix });
+  await denied(outsider.client.query(roster), 'NOT_IN_ROOM');
+  await denied(outsider.client.mutate(report, fix), 'NOT_IN_ROOM');
+});
+
 test('real Snapback: capture, organize, query, isolate, replay and recover', { timeout: 120_000 }, async t => {
   const dir = await mkdtemp(resolve(tmpdir(), 'jera-foundation-'));
   await mkdir(resolve(dir, 'snapback'));
