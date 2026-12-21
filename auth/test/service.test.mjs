@@ -13,17 +13,19 @@ const callback = 'studio.zojer.jera.exact:/oauth';
 
 // Stub only the already-verified OAuth boundary. These tests do not prove real
 // PDS authorization; they exercise Jera's handoff and session custody over HTTP.
-async function fixture(t, searchAccounts, callbacks = [callback], profile = 'jera') {
+async function fixture(t, searchAccounts, callbacks = [callback], profile = 'jera', resolve = async id => ({did:id, handle:'sky.kairos.solar'})) {
   const store = new AuthStore(':memory:');
   let minted = 0, revoked = 0, authority = true;
   const sessions = new Set(['private-session']);
   const client = {
+    identityResolver: { resolve },
     clientMetadata: { scope: 'atproto' }, jwks: { keys: [] },
     authorize: async (handle, options) => {
       // A fresh browser has no provider sessions. Bluesky refuses select_account
       // in that case; ordinary interactive authorization must remain possible.
       if (options.prompt === 'select_account' || options.prompt === 'none') throw new Error('account_selection_required');
       store.set('requested-scope', options.state, options.scope);
+      store.set('authorization', options.state, { handle, ...options });
       return new URL(`https://identity.example/authorize?state=${options.state}`);
     },
     callback: async params => {
@@ -144,7 +146,6 @@ test('redirect allowlist, CORS and expiration cannot be bypassed', async t => {
   assert.equal(f.minted(), 0);
 });
 
-
 test('SDK failures with a non-HTTP status cannot crash the server or expose details', async t => {
   const f = await fixture(t);
   // An unverified callback is handled as a generic failure, never an account.
@@ -231,4 +232,58 @@ test('remembered posting consent survives rotation on the authorized phone only'
   assert.equal((await (await status(session.token)).json()).enabled, true);
   assert.equal((await (await status(second.session.token)).json()).enabled, false);
   assert.equal((await status(phone.session.token)).status, 401);
+});
+
+test('Kairōs sends new accounts to its host and mints only after the ordinary verified exchange', async t => {
+  const app = 'solar.kairos.exact:/oauth';
+  const f = await fixture(t, undefined, [app], 'kairos');
+  const verifier = token(), state = token();
+  const query = new URLSearchParams({purpose:'create', state, challenge:digest(verifier), callback:app});
+  const start = await fetch(f.origin + '/oauth/start?' + query, {redirect:'manual'});
+  assert.equal(start.status, 302);
+  assert.deepEqual(f.store.get('authorization', state), {
+    handle:'https://kairos.solar', scope:'atproto', state, prompt:'create',
+  });
+  const cookie = start.headers.get('set-cookie').split(';')[0];
+  const back = new URL((await f.finish({state, cookie})).headers.get('location'));
+  assert.equal(back.protocol + back.pathname, app);
+  assert.equal(f.minted(), 0);
+  const payload = {state, verifier, code:back.searchParams.get('code')};
+  assert.equal((await f.post('/oauth/exchange', {...payload, verifier:token()})).status, 400);
+  const {session, handle} = await (await f.post('/oauth/exchange', payload)).json();
+  assert.equal(handle, 'sky.kairos.solar');
+  assert.equal(session.principal, did);
+  assert.equal((await f.post('/oauth/exchange', payload)).status, 400);
+  assert.equal(f.minted(), 1);
+  const existing = await f.start(app);
+  assert.equal(f.store.get('authorization', existing.state).prompt, 'consent');
+});
+
+test('registration cannot change another profile or take a handle, extra purpose or unapproved callback', async t => {
+  for (const profile of ['jera','ansuz','kairos']) {
+    const f = await fixture(t, undefined, [callback], profile);
+    const cases = profile === 'kairos'
+      ? ['&handle=other.test','&purpose=bluesky', '&handle=did:plc:abcdefghijklmnopqrstuvwx', '']
+      : [''];
+    for (const extra of cases) {
+      const state = token();
+      const query = new URLSearchParams({purpose:'create', state, challenge:token(),
+        callback:profile === 'kairos' && !extra ? 'https://elsewhere.test/' : callback});
+      const response = await fetch(f.origin + '/oauth/start?' + query + extra, {redirect:'manual'});
+      assert.equal(response.status, 400);
+      assert.equal(f.store.get('authorization', state), undefined);
+    }
+  }
+});
+
+test('a missing or mismatched handle does not change the verified Kairōs session', async t => {
+  for (const resolve of [async () => { throw new Error('offline'); }, async () => ({did:'did:web:other.test',handle:'other.test'})]) {
+    const f = await fixture(t, undefined, [callback], 'kairos', resolve);
+    const flow = await f.start(callback);
+    const back = new URL((await f.finish(flow)).headers.get('location'));
+    const result = await f.post('/oauth/exchange', {state:flow.state, verifier:flow.verifier, code:back.searchParams.get('code')});
+    const {session,handle} = await result.json();
+    assert.equal(session.principal, did);
+    assert.equal(handle, '');
+  }
 });

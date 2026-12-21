@@ -127,7 +127,11 @@ export function createHandler({ client, store, publicOrigin, callbacks, snapback
         const handle = (url.searchParams.get('handle') ?? '').trim().replace(/^@/, '');
         const state = url.searchParams.get('state'), challenge = url.searchParams.get('challenge'), callback = url.searchParams.get('callback');
         if (!validNonce(state) || !validNonce(challenge) || !callbacks.includes(callback)) fail();
-        if (!validDid(handle) && !/^(?=.{3,253}$)[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(handle)) fail('Enter your full ATproto handle or DID.');
+        // A new account has no handle to resolve yet. Only the Kairōs profile
+        // can start registration, and the client never supplies a provider URL.
+        const creating = url.searchParams.get('purpose') === 'create';
+        if (creating && (profile !== 'kairos' || url.searchParams.has('handle') || url.searchParams.getAll('purpose').length !== 1)) fail();
+        if (!creating && !validDid(handle) && !/^(?=.{3,253}$)[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(handle)) fail('Enter your full ATproto handle or DID.');
         const posting = url.searchParams.get('purpose') === 'bluesky';
         if (posting && profile !== 'jera') fail('Posting is unavailable for this application.', 403);
         if (posting && !validDid(handle)) fail('Expected a verified account DID.');
@@ -135,7 +139,9 @@ export function createHandler({ client, store, publicOrigin, callbacks, snapback
         const browser = nonce();
         if (!store.insert('flow', state, { challenge, callback, postingDid, browser: digest(browser), phase: 'authorizing' }, ttl)) fail();
         // select_account requires an existing provider session and rejects first-time browsers.
-        const authorization = await client.authorize(handle, { state, scope: posting ? `atproto ${postScope}` : 'atproto', prompt: 'consent' });
+        const authorization = creating
+          ? await client.authorize('https://kairos.solar', { state, scope: 'atproto', prompt: 'create' })
+          : await client.authorize(handle, { state, scope: posting ? `atproto ${postScope}` : 'atproto', prompt: 'consent' });
         res.setHeader('Set-Cookie', `${profile}_${state}=${browser}; Path=/oauth; HttpOnly; SameSite=Lax; Max-Age=600${publicOrigin.startsWith('https:') ? '; Secure' : ''}`);
         res.writeHead(302, { location: authorization.toString() }); return res.end();
       }
@@ -169,6 +175,16 @@ export function createHandler({ client, store, publicOrigin, callbacks, snapback
         if (rememberDevice === true && profile === 'jera') {
           const platform = flow.callback === 'studio.zojer.jera.exact:/oauth' ? 'ios' : 'web';
           return json(res, 200, await devices.enroll(flow.did, platform, mint));
+        }
+        // The SDK verifies the handle in both directions. It is a label only.
+        // A slow or missing label must never prevent a verified sign-in.
+        if (profile === 'kairos') {
+          let handle = '';
+          try {
+            const info = await client.identityResolver.resolve(flow.did, {signal: AbortSignal.timeout(1500)});
+            if (info.did === flow.did && info.handle && info.handle !== 'handle.invalid') handle = info.handle;
+          } catch { /* A DID without a current handle is still a valid principal. */ }
+          return json(res, 200, { session: await mint(flow.did, 1), handle });
         }
         return json(res, 200, { session: await mint(flow.did, 1) });
       }
