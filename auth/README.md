@@ -6,6 +6,12 @@ The server issues a Snapback session whose principal is the verified DID. There 
 
 The service also mounts the authenticated `/records/lexicons` and `/records/publish` endpoints described in [RECORDS.md](https://github.com/studiozojer/jera/blob/5157982/RECORDS.md). It validates versioned application payloads and commits them with the existing server-only credential; Snapback rechecks the bound author's current audience permissions. Deploy the service together with its `contracts/` and `scripts/client.mjs` dependencies and the corresponding schema/Caddy route changes. The browser/CLI never receives that credential.
 
+## Kairōs registration
+
+Only the Kairōs profile accepts `/oauth/start?purpose=create` with the usual state, challenge and allowlisted callback. Omit the handle. The SDK sends `prompt=create` and the identity scope to `https://kairos.solar`. The provider owns registration, invitations and credentials. The callback and one-time exchange use the same checks as sign-in.
+
+A Kairōs exchange may also return a display handle verified by the identity resolver. Use the session principal for ownership even when the handle changes or is unavailable.
+
 ## Account discovery
 
 The sign-in field offers suggestions after two characters and a 250 ms pause. `/oauth/accounts` combines Bluesky's public `app.bsky.actor.searchActorsTypeahead` index with a small cached directory of public accounts on `JERA_PDS_ORIGIN` (default `https://pds.jera.ink`). Search text is sent to Bluesky; this does not send drafts or authenticate an account. There is no separate network indexer or persistent account table.
