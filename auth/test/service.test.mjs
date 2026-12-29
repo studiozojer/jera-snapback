@@ -321,3 +321,34 @@ test('regular Kairōs can remember an iPhone after verified sign-in and end it o
   assert.equal((await f.post('/oauth/device/session', {}, {authorization:'Bearer ' + next.deviceCredential})).status, 401);
   assert.equal(f.revoked(), 1);
 });
+
+test('a Kairōs phone can renew across 90 days of use, then expires after 90 days idle', async t => {
+  const day = 86_400_000;
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const phone = 'solar.kairos.exact:/oauth';
+  const f = await fixture(t, undefined, [phone], 'kairos');
+  const flow = await f.start(phone);
+  const back = new URL((await f.finish(flow)).headers.get('location'));
+  const exchange = await f.post('/oauth/exchange', {
+    state:flow.state, verifier:flow.verifier, code:back.searchParams.get('code'), rememberDevice:true,
+  });
+  const {deviceCredential, session} = await exchange.json();
+  const resume = () => f.post('/oauth/device/session', {}, {authorization:'Bearer ' + deviceCredential});
+  let previous = session.token;
+  for (const interval of [89, 89, 89]) {
+    now += interval * day;
+    const response = await resume();
+    assert.equal(response.status, 200);
+    const next = await response.json();
+    assert.equal(next.session.principal, did);
+    assert.notEqual(next.session.token, previous);
+    assert.equal(next.session.expiresAt, now + day);
+    assert.equal(next.deviceExpiresAt, now + 90 * day);
+    previous = next.session.token;
+  }
+  now += 90 * day;
+  const count = f.minted();
+  assert.equal((await resume()).status, 401);
+  assert.equal(f.minted(), count);
+});
