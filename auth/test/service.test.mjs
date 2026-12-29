@@ -287,3 +287,37 @@ test('a missing or mismatched handle does not change the verified Kairōs sessio
     assert.equal(handle, '');
   }
 });
+
+test('regular Kairōs can remember an iPhone after verified sign-in and end it on logout or revocation', async t => {
+  const phone = 'solar.kairos.exact:/oauth';
+  const web = 'https://kairos.solar/.exact/auth/callback';
+  const f = await fixture(t, undefined, [phone, web], 'kairos');
+  async function login(target, rememberDevice) {
+    const flow = await f.start(target);
+    const back = new URL((await f.finish(flow)).headers.get('location'));
+    assert.equal(f.store.get('requested-scope', flow.state), 'atproto');
+    const response = await f.post('/oauth/exchange', { state: flow.state, verifier: flow.verifier, code: back.searchParams.get('code'), rememberDevice });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  assert.equal((await login(web, true)).deviceCredential, undefined);
+  assert.equal((await login(phone, false)).deviceCredential, undefined);
+  const {session, deviceCredential, deviceExpiresAt, handle} = await login(phone, true);
+  const day = 86_400_000;
+  assert.equal(handle, 'sky.kairos.solar');
+  assert.equal(session.principal, did);
+  assert.equal(Math.round((session.expiresAt - Date.now()) / day), 1);
+  assert.equal(Math.round((deviceExpiresAt - Date.now()) / day), 90);
+  const device = { authorization:'Bearer ' + deviceCredential };
+  const bearer = { authorization:'Bearer ' + session.token };
+  assert.equal((await f.post('/oauth/device/session', {}, bearer)).status, 401);
+  assert.equal((await f.post('/auth/refresh', {}, bearer)).status, 403);
+  assert.equal((await f.post('/oauth/device/session', {}, device)).status, 200);
+  assert.equal((await f.post('/oauth/device/logout', {}, device)).status, 200);
+  assert.equal((await f.post('/oauth/check', {}, bearer)).status, 401);
+  assert.equal((await f.post('/oauth/device/session', {}, device)).status, 401);
+  const next = await login(phone, true);
+  f.revoke();
+  assert.equal((await f.post('/oauth/device/session', {}, {authorization:'Bearer ' + next.deviceCredential})).status, 401);
+  assert.equal(f.revoked(), 1);
+});

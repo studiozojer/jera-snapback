@@ -60,6 +60,11 @@ export function createHandler({ client, store, publicOrigin, callbacks, snapback
     if (session?.principal !== did) fail('Unexpected account binding.', 502);
     return session;
   }
+  // Only the regular Kairōs native callback can opt in. Keep existing web,
+  // Beta and other identity clients on their own session policies.
+  const kairosPhone = 'solar.kairos.exact:/oauth';
+  const phoneEnabled = profile === 'kairos' && callbacks.includes(kairosPhone);
+  const deviceEnabled = profile === 'jera' || phoneEnabled;
   const devices = deviceSessions({ store, upstream, check, fail });
   function postingGrantKey(token) {
     // A remembered installation keeps consent across rotations, including when
@@ -184,11 +189,13 @@ export function createHandler({ client, store, publicOrigin, callbacks, snapback
             const info = await client.identityResolver.resolve(flow.did, {signal: AbortSignal.timeout(1500)});
             if (info.did === flow.did && info.handle && info.handle !== 'handle.invalid') handle = info.handle;
           } catch { /* A DID without a current handle is still a valid principal. */ }
+          if (rememberDevice === true && phoneEnabled && flow.callback === kairosPhone)
+            return json(res, 200, { ...await devices.enroll(flow.did, 'ios', mint), handle });
           return json(res, 200, { session: await mint(flow.did, 1), handle });
         }
         return json(res, 200, { session: await mint(flow.did, 1) });
       }
-      if (req.method === 'POST' && profile === 'jera' && ['/oauth/device/session', '/oauth/device/logout'].includes(url.pathname)) {
+      if (req.method === 'POST' && deviceEnabled && ['/oauth/device/session', '/oauth/device/logout'].includes(url.pathname)) {
         const credential = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
         if (url.pathname === '/oauth/device/session') return json(res, 200, await devices.resume(credential, mint));
         await devices.end(credential);
@@ -196,7 +203,7 @@ export function createHandler({ client, store, publicOrigin, callbacks, snapback
       }
       if (req.method === 'POST' && ['/oauth/check', '/auth/refresh'].includes(url.pathname)) {
         const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
-        if (profile === 'jera' && url.pathname === '/auth/refresh' && devices.managed(token)) fail('Renew through the remembered device.', 403);
+        if (deviceEnabled && url.pathname === '/auth/refresh' && devices.managed(token)) fail('Renew through the remembered device.', 403);
         const did = await check(token);
         if (url.pathname === '/oauth/check') return json(res, 200, { did });
         const renewed = await upstream('/auth/refresh', token, {});
